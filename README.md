@@ -1,24 +1,268 @@
-# Folio — personal knowledge workspace
+# Folio — AI-powered knowledge workspace
 
-A full-stack AI-powered knowledge management platform built for the Fitpage take-home assignment. Organize private notes with categories and tags, manage tasks on a Kanban board or list, inspect your overview, and ask a grounded AI assistant about your saved knowledge.
+Folio is a personal knowledge and task management platform built for the Fitpage Full Stack AI Engineer take-home assignment. Users organize notes, track priorities and deadlines, and ask a grounded AI assistant questions about their own workspace.
 
-## Start the application (Docker)
+- [Start the application](#quick-start)
+- [High-level design](#high-level-design-hld)
+- [Database design](#database-design)
+- [AI architecture](#ai-architecture)
+- [API reference](#api-reference)
+- [Testing](#testing)
+- [Deployment and CI/CD](#deployment-and-cicd)
+- [Decisions and trade-offs](#decisions-and-trade-offs)
 
-Prerequisites: Docker Desktop with the Docker Compose plugin. From the repository root:
+## Features
+
+| Area      | Capabilities                                                                                                                                    |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accounts  | Registration, login, logout, revocable sessions and user-level isolation                                                                        |
+| Notes     | Create, edit, delete, categories, multiple tags, full-text search, filters, sorting and pagination                                              |
+| Tasks     | CRUD, priority, due dates, status, Kanban board and list view                                                                                   |
+| Dashboard | Note count, pending/overdue/due-today counts, recent notes and upcoming deadlines                                                               |
+| Assistant | Grounded note Q&A with citations, bounded collection summaries, pending/overdue lookups, natural-language task draft with explicit confirmation |
+| UI        | Responsive layouts, accessible forms, loading, empty and error states                                                                           |
+
+## Quick start
+
+**Prerequisites:** Docker Desktop (or Docker Engine with Compose v2) and Git. Node.js 22+ is only required for host development and test scripts.
 
 ```powershell
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
+git clone https://github.com/Marzooq13579/Folio.git
+cd Folio
+Copy-Item .env.example .env
+# Optional: configure GEMINI_API_KEY in .env to enable AI generation.
 docker compose up --build -d
 docker compose ps -a
 ```
 
-On Linux/macOS use `cp .env.example .env`. Open **http://localhost:8080** and register a new account. Only the web port is published. PostgreSQL persists in the named volume; migrations run before the API starts. Check http://localhost:8080/health/ready and http://localhost:8080/api/docs for readiness and Swagger.
+On Linux/macOS, replace `Copy-Item .env.example .env` with `cp .env.example .env`. If you already have an `.env`, do not overwrite it. The example uses local-only database credentials; choose a strong URL-safe password for non-local environments.
 
-For AI, Folio supports both a Gemini Developer API key and Vertex AI Application Default Credentials (ADC). In your local `.env`, set `GEMINI_API_KEY` to your own key and `GEMINI_MODEL=gemini-3.5-flash-lite` (the example already selects this model). A nonblank key takes priority; otherwise set `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION` (default global). The Developer API configuration was verified on the free tier; availability and quotas depend on your Google project. See the ADC setup below for the alternative. No key is needed for notes, tasks, or deterministic assistant task lookups. Model availability is separate from database readiness. Do not commit secrets. Use a genuinely strong URL-safe database password outside local development.
+| Endpoint                                                                         | Purpose                                         |
+| -------------------------------------------------------------------------------- | ----------------------------------------------- |
+| [http://localhost:8080](http://localhost:8080)                                   | Register and use the workspace                  |
+| [http://localhost:8080/api/docs](http://localhost:8080/api/docs)                 | Interactive Swagger API documentation           |
+| [http://localhost:8080/api/openapi.json](http://localhost:8080/api/openapi.json) | OpenAPI 3 specification                         |
+| [http://localhost:8080/health/live](http://localhost:8080/health/live)           | Liveness                                        |
+| [http://localhost:8080/health/ready](http://localhost:8080/health/ready)         | Database readiness and model configuration flag |
+
+Expected services: `db`, `api` and `web` healthy; `migrate` exits successfully (code 0). Only the web port is exposed. `docker compose down` stops the stack without deleting its database volume; avoid `down -v` unless intentionally deleting all data.
+
+### AI configuration
+
+In the untracked `.env`, set `GEMINI_API_KEY` to your own Gemini Developer API key. The example selects `GEMINI_MODEL=gemini-3.5-flash-lite`, which was verified during live acceptance. No API key is required for regular notes/tasks or deterministic task lookups. The provider is an optional runtime dependency; temporary provider failures return a recoverable error without making the rest of the application unavailable. Model and quotas depend on the selected Google project.
+
+For Vertex AI instead, leave `GEMINI_API_KEY` blank, set `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION` (default `global`) and a model available in the project, unset ambient `GOOGLE_API_KEY`, and use Application Default Credentials (ADC). If credentials are missing, sign in with `gcloud auth application-default login`. Windows local Docker example:
+
+```powershell
+$env:ADC_FILE = Join-Path $env:APPDATA "gcloud/application_default_credentials.json"
+docker compose -f compose.yaml -f compose.adc.yaml up --build -d
+```
+
+The ADC mount is read-only and API-only; never copy the JSON or key into Git. In cloud production, use an attached service identity where possible. `modelConfigured` reports configuration, not a successful model request.
+
+## High-level design (HLD)
+
+### Technology stack
+
+| Layer          | Technology                                                      | Why                                                                  |
+| -------------- | --------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Frontend       | React, TypeScript, Vite, React Router, TanStack Query           | Feature-based UI, typed state and API caching/invalidation           |
+| Backend        | Node.js, Express 4, TypeScript, Zod                             | Lean modular monolith and shared runtime validation                  |
+| Database       | PostgreSQL 16, node-postgres, SQL migrations                    | Transactions, constraints, relational model, native full-text search |
+| AI             | Google GenAI SDK (Gemini)                                       | Structured outputs, bounded retrieval and swappable provider seam    |
+| Infrastructure | Docker, Compose, unprivileged Nginx                             | Repeatable builds and same-origin reverse proxy                      |
+| Quality        | Vitest, Supertest, Playwright, ESLint, Prettier, GitHub Actions | Repeatable tests, checks and release automation                      |
+
+### System architecture
+
+```mermaid
+flowchart LR
+    Browser["Browser: React SPA"] -->|HTTP / HTTPS| Web
+    subgraph Docker["Docker Compose network"]
+        Web["Nginx web :8080"] -->|/api and /health| API["Express API :3000"]
+        API --> Middleware["Origin guard, session, validation, logging"]
+        Middleware --> Routes["Routes and controllers"]
+        Routes --> Services["Domain services"]
+        Services --> Repositories["SQL repositories"]
+        Repositories -->|Parameterized SQL / connection pool| DB[("PostgreSQL :5432")]
+        Services --> Adapter["Gemini provider adapter"]
+        Migrate["One-shot migration service"] --> DB
+        DB --- Volume[("Persistent volume")]
+    end
+    Adapter -->|Bounded prompt / structured JSON| Gemini["Google Gemini API or Vertex AI"]
+    Contracts["Shared TypeScript / Zod contracts"] -.-> Browser
+    Contracts -.-> API
+```
+
+The browser talks only to Nginx, which serves the compiled UI and forwards API/health routes to Express. Database and API ports remain internal to Compose. PostgreSQL starts first; the migration service applies pending SQL migrations before API startup. The web waits for API readiness. The API alone communicates with Gemini; secrets never reach the browser.
+
+### Backend request flow
+
+1. Request ID, logging, JSON/body size limits and cookie parsing run at the application boundary.
+2. Unsafe requests must send the configured `Origin`; the session middleware validates the opaque cookie on protected routes.
+3. A route dispatches to a controller, which validates input with shared Zod contracts and invokes domain logic.
+4. Services own business rules and transaction boundaries; repositories use parameterized, owner-scoped SQL.
+5. Centralized error middleware returns a stable JSON error with a request ID. Unexpected failures do not expose stack traces or secrets.
+
+### Repository structure
+
+```text
+apps/
+  api/
+    src/
+      db/                 Pool, transactions, migrations, seed
+      middleware/         Auth, origin, request IDs, errors
+      modules/            Auth, notes, taxonomy, tasks, dashboard, assistant, health
+        .../routes.ts     HTTP mapping
+        .../controller.ts Request validation and response mapping
+        .../service.ts    Business logic and transactions
+        .../repository.ts SQL access where applicable
+      app.ts              Express application factory
+      server.ts           Startup and graceful shutdown
+      openapi.ts          OpenAPI generation
+    migrations/          Versioned SQL schema
+  web/src/
+    features/            Auth, overview, notes, tasks, assistant
+    components/          Reusable UI components
+    lib/                 HTTP client and query keys
+packages/contracts/      Shared schemas and DTOs
+e2e/                     Playwright journeys
+scripts/                 Smoke, AI, migration and release checks
+.github/workflows/       CI and versioned releases
+docs/                    Deployment, AI evaluation, query plans, demo
+```
+
+## Database design
+
+### Entity-relationship diagram
+
+```mermaid
+erDiagram
+    USERS ||--o{ SESSIONS : holds
+    USERS ||--o{ NOTES : owns
+    USERS ||--o{ TASKS : owns
+    USERS ||--o{ CATEGORIES : owns
+    USERS ||--o{ TAGS : owns
+    CATEGORIES o|--o{ NOTES : groups
+    NOTES ||--o{ NOTE_TAGS : has
+    TAGS ||--o{ NOTE_TAGS : labels
+    USERS {
+        uuid id PK
+        text email UK
+        text password_hash
+        timestamptz created_at
+    }
+    SESSIONS {
+        text token_hash PK
+        uuid user_id FK
+        timestamptz expires_at
+        timestamptz created_at
+    }
+    CATEGORIES {
+        uuid id PK
+        uuid user_id FK
+        text name
+        int version
+    }
+    TAGS {
+        uuid id PK
+        uuid user_id FK
+        text name
+        int version
+    }
+    NOTES {
+        uuid id PK
+        uuid user_id FK
+        uuid category_id FK
+        text title
+        text body
+        int version
+        tsvector search_vector
+    }
+    NOTE_TAGS {
+        uuid user_id PK
+        uuid note_id PK, FK
+        uuid tag_id PK, FK
+    }
+    TASKS {
+        uuid id PK
+        uuid user_id FK
+        text title
+        text description
+        text status
+        text priority
+        date due_date
+        int version
+        tsvector search_vector
+    }
+```
+
+Domain tables also carry creation/update timestamps where appropriate. The [SQL migration](apps/api/migrations/001_initial.sql) is the authoritative schema. A `schema_migrations` metadata table records applied migrations.
+
+- **Ownership:** protected queries require a session owner; composite foreign keys `(user_id, id)` prevent cross-account category and tag associations. Note/tag links use a composite primary key. Category names and tag names are case-insensitively unique per owner.
+- **Indexing:** GIN indexes over generated `tsvector` columns support lexical search; B-tree owner/status/due-date and owner/updated-time indexes support filtered lists and dashboard queries. See [query-plan evidence](docs/query-plans.md).
+- **Pagination:** bounded page sizes, allowlisted sort columns and stable ID tie-breakers. Offset pagination is intentionally simple; keyset pagination is a later optimization for very deep lists.
+- **Concurrent writes:** notes/tasks/labels carry a version. For a mutation, the server locks the owned row in a transaction, checks the expected version, then updates it. A stale version returns HTTP 409; the client can reload instead of silently overwriting another edit. Note/tag associations are committed atomically, with taxonomy locks acquired before note locks.
+- **Dates:** `DATE` represents task due dates; `APP_TIME_ZONE` determines overdue/today. Timestamp fields use `timestamptz`.
+
+### Security and reliability
+
+Passwords are hashed using Argon2id; random seven-day session tokens are stored only as SHA-256 digests and returned in HttpOnly, SameSite=Lax cookies (Secure on HTTPS). Logout revokes the session. Login and assistant routes are rate limited. There is no browser-stored bearer token. Structured Pino logs record method, route pattern, status, latency and request ID, not request bodies, tokens or note contents. Graceful SIGTERM/SIGINT shutdown stops accepting requests and drains database connections with a timeout. Database and application readiness are separate from model-provider availability.
+
+## AI architecture
+
+Folio uses retrieval-augmented generation (RAG) with PostgreSQL lexical retrieval, not an embedding store. Only authenticated, owner-scoped notes can reach the model.
+
+```mermaid
+sequenceDiagram
+    participant UI as Assistant UI
+    participant API as Assistant service
+    participant DB as PostgreSQL
+    participant LLM as Gemini
+    UI->>API: Question with session cookie
+    API->>API: Validate mode and question; derive owner
+    API->>DB: Owner-scoped full-text query, rank and limit 5
+    DB-->>API: Matching notes
+    alt No matching notes
+        API-->>UI: Insufficient evidence (no model call)
+    else Evidence found
+        API->>API: Assemble bounded excerpts with local source IDs
+        API->>LLM: Question, excerpts, grounding instructions, JSON schema
+        LLM-->>API: Claims with source references and exact quotes
+        API->>API: Validate schema, refs and exact quote membership
+        API-->>UI: Grounded answer with clickable citations or abstention
+    end
+```
+
+| Assistant mode    | Execution                                                                                                                                                                                           |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ask notes         | Extract up to eight query terms, retrieve up to five ranked owned notes, build excerpts up to 1,200 characters each, request structured factual claims and validate citations.                      |
+| Summarize notes   | Read up to 12 recent owned notes, up to 4,000 characters each; disclose partial coverage and apply the same citation validation.                                                                    |
+| Pending / overdue | Deterministic database queries, total count and first five tasks, no model call.                                                                                                                    |
+| Create task       | Gemini proposes a validated structured draft using the configured calendar date. The user explicitly confirms via the normal authenticated task-create API; the model cannot write to the database. |
+
+Prompt instructions treat retrieved content as untrusted data and prohibit unsupported claims. Returned IDs must match the supplied excerpts and each quote must appear exactly within its excerpt; invalid results abstain. The model uses a structured JSON schema, a bounded output and a 30-second timeout. No arbitrary tool calls or external retrieval are permitted. A provider failure returns `503 MODEL_UNAVAILABLE`, without affecting deterministic actions. Exact-quote validation does not prove logical entailment, so it reduces but cannot eliminate hallucinations. Lexical retrieval can miss synonyms; embedding-based semantic search is intentionally deferred.
+
+## API reference
+
+All domain APIs are under `/api/v1`. Swagger provides exact DTO definitions, query parameters and examples. For unsafe requests, include the configured `Origin` header; protected requests use the session cookie returned by login/registration.
+
+| Method               | Path (relative to `/api/v1`)     | Purpose                                     |
+| -------------------- | -------------------------------- | ------------------------------------------- |
+| POST                 | `/auth/register`, `/auth/login`  | Create account / authenticate               |
+| GET / POST           | `/auth/me` / `/auth/logout`      | Inspect or revoke session                   |
+| GET / POST           | `/notes`, `/tasks`               | Filtered paginated list / create            |
+| GET / PATCH / DELETE | `/notes/{id}`, `/tasks/{id}`     | Read, versioned update or delete            |
+| GET / POST           | `/categories`, `/tags`           | List or create labels                       |
+| PATCH / DELETE       | `/categories/{id}`, `/tags/{id}` | Versioned rename or delete                  |
+| GET                  | `/dashboard`                     | Counts, recent notes and upcoming deadlines |
+| POST                 | `/assistant/query`               | Explicit assistant mode                     |
+
+For example, send `{"mode":"ask","question":"Where does the Sunrise run start?"}` to `/api/v1/assistant/query`. A note edit uses `PATCH /api/v1/notes/{id}` with `{"title":"New title","version":1}`. Versioned deletes pass `?version=1`. Common errors: 400 validation, 401 authentication, 403 origin, 404 missing/foreign resource, 409 duplicate or stale edit, 429 rate limit and 503 unavailable dependency. Responses carry stable error codes and request IDs.
 
 ## Host development
 
-Node 22+ and PostgreSQL 16 required. Create an empty DB and set local credentials in .env (use a separate database for tests). Set APP_ORIGIN to http://127.0.0.1:5173 for Vite/Playwright and DATABASE_URL to the local PostgreSQL connection string. The Vite proxy forwards /api and /health to the API on port 3000.
+Install Node.js 22+ and PostgreSQL 16; create an empty database (separate from production). In `.env` configure `DATABASE_URL` to the host database, `APP_ORIGIN=http://127.0.0.1:5173`; the Vite proxy forwards API requests to port 3000.
 
 ```powershell
 npm ci
@@ -26,112 +270,117 @@ npm run db:migrate
 npm run dev
 ```
 
-Visit http://127.0.0.1:5173. Use `npm run build` and `npm run start -w @folio/api` for compiled API execution. Optional demo seed (explicit synthetic account): set DEMO_EMAIL and DEMO_PASSWORD (10+ characters) as runtime environment variables, build and run `npm run db:seed -w @folio/api`. In Compose pass the same variables with `docker compose run --rm -e DEMO_EMAIL -e DEMO_PASSWORD api npm run db:seed`. The seed will not reset existing accounts.
+Open http://127.0.0.1:5173. For compiled API execution: `npm run build` then `npm run start -w @folio/api`. To seed synthetic data, set `DEMO_EMAIL` and `DEMO_PASSWORD` (10+ characters), build and run `npm run db:seed -w @folio/api` (or `docker compose run --rm -e DEMO_EMAIL -e DEMO_PASSWORD api npm run db:seed`). Seeding does not reset existing accounts.
 
-## Automated checks
+## Testing
+
+### Static checks and unit tests
 
 ```powershell
+npm ci
 npm run typecheck
 npm run lint
 npm run format:check
 npm run build
 npm run test:unit
-# Configure isolated database ending in _test, e.g. folio_test:
+```
+
+Use `npm run lint:fix` and `npm run format` for corrective formatting. The original architecture plan and generated npm lockfile are excluded from Prettier.
+
+### Integration and browser tests against isolated PostgreSQL
+
+Create an empty test database ending in `_test` and substitute its local test credentials:
+
+```powershell
 $env:DATABASE_URL_TEST = 'postgresql://folio:local_password@localhost:5432/folio_test'
 npm run db:migrate:test
-npm run db:migrate:test
+npm run db:migrate:test # second execution should be a no-op
 npm run test:integration
 $env:DATABASE_URL = $env:DATABASE_URL_TEST
 $env:APP_ORIGIN = 'http://127.0.0.1:5173'
 npx playwright install chromium
 npm run test:e2e
-# Against configured Compose deployment:
-$env:BASE_URL = 'http://localhost:8080'
-npm run smoke
 ```
 
-Tests cover shared contracts, API health/docs, grounding and timezone, authentication, cross-account isolation, taxonomy, transactional writes, version conflicts, search, dashboard and assistant. The integration suite rejects non-test databases and cleans up its synthetic users. E2E and smoke create unique synthetic accounts; use an isolated test/demo deployment and delete its test data when finished. View actual verification results in [progress-tracker.md](progress-tracker.md).
+The integration suite refuses databases without the `_test` suffix. Browser and smoke tests create synthetic accounts; use an isolated test/demo deployment for testing.
 
-## Design
+### Live Docker and Gemini acceptance
+
+With the regular Compose stack built and a Gemini key configured:
+
+```powershell
+npm run test:ai                 # real model without DB or HTTP server
+npm run test:live -- --require-ai
+$env:PLAYWRIGHT_BASE_URL = 'http://localhost:8080'
+$env:PLAYWRIGHT_EXTERNAL_SERVER = '1'
+npm run test:e2e
+npm run test:release            # isolated deployment and rollback rehearsal
+```
+
+`npm run diagnose:ai` separately checks model lookup, generation and structured output, with sanitized diagnostics. The live acceptance script tests ownership, CRUD, concurrency, dashboard, note grounding and explicit task confirmation; it removes synthetic domain records (empty accounts remain). Without `--require-ai`, provider unavailability is an explicit skip, not a pass.
+
+| Verification                              | Result                                                             |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| Typecheck, lint, format, production build | Passed                                                             |
+| Unit tests                                | 21/21 passed                                                       |
+| Real PostgreSQL integration tests         | 7/7 passed                                                         |
+| Playwright workspace journey              | 1/1 passed                                                         |
+| Live Gemini and Compose acceptance        | All four AI scenarios and core APIs passed (owner-observed)        |
+| Manual end-to-end acceptance              | Passed (owner-observed)                                            |
+| Release rehearsal                         | Persistence, versioned update and rollback passed (owner-observed) |
+
+See the [progress tracker](progress-tracker.md) and [AI evaluation](docs/ai-evaluation.md) for scope and limitations. Remote CI status is available in [GitHub Actions](https://github.com/Marzooq13579/Folio/actions).
+
+## Deployment and CI/CD
 
 ```mermaid
 flowchart LR
- Browser --> Web["Vite dev / Nginx"]
- Web --> API["Express app"]
- API --> Modules["Routes → controllers → services → repositories"]
- Modules --> DB[(PostgreSQL)]
- Modules --> Model["Gemini adapter"]
- Migration --> DB
- Contracts["Shared Zod contracts"] --> Browser
- Contracts --> API
+    Push["Push / pull request"] --> CI["Install, format, lint, typecheck, build, unit tests"]
+    CI --> DB["Disposable PostgreSQL: migrate and integration"]
+    DB --> E2E["Playwright browser journey"]
+    E2E --> Smoke["Compose build, health and smoke"]
+    Tag["Version tag v*"] --> Verify["Reuse CI verification"]
+    Verify --> Publish["Publish tagged API and web images to GHCR"]
+    Publish --> Deploy["Production Compose with versioned image refs"]
 ```
 
-```mermaid
-erDiagram
- USERS ||--o{ SESSIONS : holds
- USERS ||--o{ NOTES : owns
- USERS ||--o{ TASKS : owns
- USERS ||--o{ CATEGORIES : owns
- USERS ||--o{ TAGS : owns
- CATEGORIES o|--o{ NOTES : groups
- NOTES ||--o{ NOTE_TAGS : has
- TAGS ||--o{ NOTE_TAGS : labels
-```
+- `.github/workflows/ci.yml`: automated build and tests. The Ubuntu 24.04 runner is pinned for compatibility with Playwright 1.51; the first remote CI run reached the browser installation step but failed on Ubuntu 26.04 selected by `ubuntu-latest`.
+- `.github/workflows/release.yml`: on `v*` tags, verify, build and publish versioned image pairs to GitHub Container Registry. This config is provided; remote registry publication is not claimed.
+- `compose.prod.yaml`: selects immutable `API_IMAGE` and `WEB_IMAGE` references rather than rebuilding on the deployment host. TLS terminates at the ingress; configure exact HTTPS origin, trusted proxy count and private secrets.
+- Migrations use a PostgreSQL advisory transaction lock, apply numbered SQL only once and gate API startup. Prefer backward-compatible expand/contract changes; never edit an applied migration.
+- Rollback uses the prior known-good image pair, retains the named volume, and reruns readiness/smoke. Schema compatibility is required; for an incompatible schema use a corrective migration or tested backup restore.
 
-- `apps/api`: Express app factory, separate lifecycle, modules, controllers, services, repositories, PostgreSQL migration.
-- `apps/web`: React/Vite, TanStack Query, React Router, responsive design.
-- `packages/contracts`: Shared validation and typed DTOs.
-- `docs`: deployment and assistant evaluation; `decisions.md` records architectural trade-offs.
-- `ARCHITECTURE.md`: original implementation plan, preserved unchanged.
-- `.github/workflows`: CI with real PostgreSQL, browser tests, Docker startup and smoke; release on version tags.
+The production workflow was rehearsed locally instead of deploying to a paid cloud project. The rehearsal uses disposable Compose projects and metadata-distinct images; it verifies deployment mechanics and persistence, not arbitrary historical schema compatibility. See [deployment and rollback instructions](docs/deployment.md) for exact commands.
 
-API documentation generated from schemas at `/api/openapi.json` and `/api/docs`. Unsafe API requests need Origin matching APP_ORIGIN. Login returns an HttpOnly session cookie. Note and task PATCH and DELETE require the current version; 409 indicates a stale edit. See [docs/deployment.md](docs/deployment.md) for deployment and rollback.
+## Decisions and trade-offs
 
-## Code quality and submission
+| Decision                                                    | Rationale and trade-off                                                                                                               |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Modular monolith instead of microservices                   | Clear responsibilities with a single API deployment; fewer distributed-system failure modes. Can split modules if justified by scale. |
+| PostgreSQL instead of separate search/vector infrastructure | Relational constraints, transactions, search and dashboard queries in one service; lexical retrieval may miss synonyms.               |
+| SQL repositories + shared Zod contracts                     | Transparent SQL and consistent validation; explicit migrations and shared-package build order.                                        |
+| DB-backed opaque sessions instead of JWTs                   | Simple revocation and no client bearer-token storage; requires a DB lookup per request.                                               |
+| Optimistic versions plus row locks                          | Prevent lost updates and maintain atomic links; conflicting edits require a reload/retry.                                             |
+| Bounded grounded AI and deterministic task reads            | Lower cost and inspectable evidence; limited context and no guarantee of entailment. Writes require explicit confirmation.            |
+| Compose and tagged image deployment                         | Repeatable local and production workflow without cloud credentials; no hosted demo or automated cloud rollout claimed.                |
 
-ESLint checks TypeScript and Prettier enforces consistent formatting for source, tests, scripts and supported configuration/documentation files. Run `npm run lint:fix` and `npm run format` to apply fixes; CI runs the non-mutating checks. The original architecture plan and npm-generated lockfile are excluded from formatting.
+Further detail: [architectural decisions](decisions.md), [original architecture plan](ARCHITECTURE.md). Potential future improvements are embedding-backed retrieval, keyset pagination, stronger semantic entailment evaluation and centralized metrics/tracing if scale warrants them.
 
-- [Requirements and demo checklist](docs/submission.md): assignment coverage and a short local demo walkthrough.
-- [Progress tracker](progress-tracker.md): implementation and verification evidence (including owner-reported tests).
-- [Trade-offs](decisions.md), [deployment and rollback](docs/deployment.md), and [AI evaluation](docs/ai-evaluation.md).
+## Submission and demo
 
-The application has been demonstrated locally using Docker. A public deployment is not required by the assignment when cloud access is unavailable. A repository link and reviewer access must be supplied separately at submission; do not include `.env`, credentials, archives, generated builds, or test data. No cloud deployment or remote CI run is claimed merely because configuration exists.
+| Deliverable                 | Location                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------- |
+| Source code                 | [Folio GitHub repository](https://github.com/Marzooq13579/Folio)                            |
+| Working demo                | Local Compose walkthrough in [docs/submission.md](docs/submission.md); no cloud URL claimed |
+| README and execution        | This document                                                                               |
+| Architecture and ER diagram | HLD and database design above                                                               |
+| Containers and CI/CD        | Dockerfiles, `compose.yaml`, `compose.prod.yaml`, `.github/workflows/`                      |
+| API documentation           | `/api/docs` and `/api/openapi.json`                                                         |
+| Deployment and rollback     | [docs/deployment.md](docs/deployment.md)                                                    |
+| Architectural decisions     | [decisions.md](decisions.md)                                                                |
 
-## AI usage and limitations
+For a short demo: register a synthetic user, create and search notes, move a task across the board, ask a grounded question, open the cited note, request an unsupported fact, summarize notes, prepare and confirm a task draft, then show Swagger and the release-rehearsal output. Never include credentials or private notes in a recording.
 
-ChatGPT assisted with architecture, implementation, testing, and documentation. The user retains code ownership and should review the migration, auth boundaries and results before submission.
+### AI tool disclosure
 
-Note Q&A uses owner-scoped PostgreSQL lexical retrieval, up to five bounded excerpts and a single structured model call. Source IDs and exact quotes are validated server-side. Quote verification alone cannot establish entailment; the assistant may miss synonymous queries or relevant content outside an excerpt. No external tools or model-driven writes. The assistant also summarizes up to 12 recent notes (up to 4,000 characters per note, with partial coverage disclosed) and turns a natural-language instruction into a validated task draft. The user must confirm before the ordinary authenticated task endpoint saves it. Embedding-based semantic search remains optional and out of scope. See [docs/ai-evaluation.md](docs/ai-evaluation.md).
-
-### Live acceptance test
-
-With your chosen Gemini authentication configured, rebuild the changed images and run (use the ADC Compose command below instead of the first line for local ADC):
-
-```powershell
-docker compose up --build -d
-docker compose ps -a
-npm run test:live -- --require-ai
-$env:PLAYWRIGHT_BASE_URL = "http://localhost:8080"
-$env:PLAYWRIGHT_EXTERNAL_SERVER = "1"
-npm run test:e2e
-```
-
-The live test creates two synthetic accounts, tests ownership, CRUD/search, dashboard, grounded Q&A, abstention, collection summary and task draft confirmation, then deletes its notes/tasks/taxonomy records and logs out (empty test accounts remain). Use a test/demo environment. Without --require-ai, a model-unavailable error is reported as an explicit AI skip, not a pass.
-
-### Vertex AI using local ADC (Windows)
-
-Leave GEMINI_API_KEY blank. Set GOOGLE_CLOUD_PROJECT to your authorized project, GOOGLE_CLOUD_LOCATION=global, and GEMINI_MODEL to a model available in the selected Vertex AI project. Unset GOOGLE_API_KEY if it is set. If existing ADC is missing or expired, sign in using gcloud auth application-default login in your local terminal.
-
-```powershell
-$env:ADC_FILE = Join-Path $env:APPDATA "gcloud/application_default_credentials.json"
-docker compose -f compose.yaml -f compose.adc.yaml up --build -d
-npm run test:live -- --require-ai
-```
-
-The optional Compose override mounts the existing credential file read-only into the API container only. Never place the ADC JSON in the repository or build context. For cloud-hosted production, prefer the runtime's attached service identity / ADC rather than a local user credential mount. The readiness field modelConfigured reports configuration only, not successful provider authentication.
-
-### Verify AI locally before Docker
-
-Run `npm run test:ai` from the project root. It builds the API and directly exercises the configured Gemini provider with synthetic notes and task instructions, without a database, HTTP server, or Docker. Checks grounded Q&A, unsupported-query abstention, summary and validated task draft. The logger emits only allowlisted failure categories and numeric status; it never logs prompts, tokens or credentials.
-
-If test:ai fails, run `npm run diagnose:ai`. This checks ADC access-token issuance without printing the token, then plain model generation and simple JSON-schema generation separately. It uses synthetic requests only and prints a redacted, bounded error message for troubleshooting.
+ChatGPT assisted with architecture planning, implementation, debugging, test automation and documentation. The implementation was reviewed against the assignment and validated through automated tests and an owner-run manual acceptance journey. Gemini is the runtime model provider, separate from the coding assistant.

@@ -2,7 +2,8 @@ name: CI
 on: [push, pull_request, workflow_call]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Playwright 1.51 supports Ubuntu 24.04, not the newer ubuntu-latest image.
+    runs-on: ubuntu-24.04
     services:
       postgres:
         image: postgres:16.8-alpine
