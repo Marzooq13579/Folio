@@ -76,22 +76,42 @@ The ADC mount is read-only and API-only; never copy the JSON or key into Git. In
 ### System architecture
 
 ```mermaid
-flowchart LR
-    Browser["Browser: React SPA"] -->|HTTP / HTTPS| Web
-    subgraph Docker["Docker Compose network"]
-        Web["Nginx web :8080"] -->|/api and /health| API["Express API :3000"]
-        API --> Middleware["Origin guard, session, validation, logging"]
-        Middleware --> Routes["Routes and controllers"]
-        Routes --> Services["Domain services"]
-        Services --> Repositories["SQL repositories"]
-        Repositories -->|Parameterized SQL / connection pool| DB[("PostgreSQL :5432")]
-        Services --> Adapter["Gemini provider adapter"]
-        Migrate["One-shot migration service"] --> DB
-        DB --- Volume[("Persistent volume")]
+flowchart TB
+    Browser["USER BROWSER<br/>React SPA · TypeScript · TanStack Query"]
+
+    subgraph Docker["DOCKER COMPOSE · Internal network"]
+        direction TB
+        Web["WEB CONTAINER · Port 8080<br/>Nginx · Static UI · Reverse proxy"]
+
+        subgraph Backend["API CONTAINER · Express · Port 3000"]
+            direction TB
+            Middleware["HTTP MIDDLEWARE<br/>Origin guard · Session authentication<br/>Validation · Request logging · Error handling"]
+            Controllers["ROUTES AND CONTROLLERS<br/>REST endpoints · Shared Zod contracts"]
+            Services["DOMAIN SERVICES<br/>Auth · Notes · Taxonomy · Tasks<br/>Dashboard · Assistant"]
+            Repositories["SQL REPOSITORIES<br/>Owner-scoped queries · Transactions"]
+            Adapter["AI PROVIDER ADAPTER<br/>Bounded context · Structured output"]
+
+            Middleware --> Controllers --> Services
+            Services --> Repositories
+            Services --> Adapter
+        end
+
+        subgraph Storage["DATA LAYER"]
+            direction TB
+            Migrate["MIGRATION CONTAINER<br/>One-shot SQL migration before API startup"]
+            DB[("POSTGRESQL · Port 5432<br/>Users · Notes · Tasks · Taxonomy")]
+            Volume[("PERSISTENT DATABASE VOLUME")]
+            Migrate --> DB
+            DB --- Volume
+        end
+
+        Web -->|API and health requests| Middleware
+        Repositories -->|Parameterized SQL and connection pool| DB
     end
-    Adapter -->|Bounded prompt / structured JSON| Gemini["Google Gemini API or Vertex AI"]
-    Contracts["Shared TypeScript / Zod contracts"] -.-> Browser
-    Contracts -.-> API
+
+    Gemini["EXTERNAL AI PROVIDER<br/>Google Gemini API or Vertex AI"]
+    Browser -->|HTTP / HTTPS| Web
+    Adapter -->|Bounded prompt / structured JSON| Gemini
 ```
 
 The browser talks only to Nginx, which serves the compiled UI and forwards API/health routes to Express. Database and API ports remain internal to Compose. PostgreSQL starts first; the migration service applies pending SQL migrations before API startup. The web waits for API readiness. The API alone communicates with Gemini; secrets never reach the browser.
