@@ -220,7 +220,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant LLM as Gemini
     UI->>API: Question with session cookie
-    API->>API: Validate mode and question; derive owner
+    API->>API: Validate mode and question, then derive owner
     API->>DB: Owner-scoped full-text query, rank and limit 5
     DB-->>API: Matching notes
     alt No matching notes
