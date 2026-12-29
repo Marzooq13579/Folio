@@ -1,0 +1,11 @@
+:root {
+  --canvas: #f7f8f5;
+  --surface: #ffffff;
+  --ink: #172b25;
+  --muted: #52635c;
+  --rule: #dce3de;
+  --primary: #146047;
+  --selected: #e5f3eb;
+  --focus: #245fc7;
+  --radius: 8px;
+}

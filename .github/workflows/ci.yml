@@ -1,0 +1,48 @@
+name: CI
+on: [push, pull_request, workflow_call]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16.8-alpine
+        env:
+          POSTGRES_USER: folio
+          POSTGRES_PASSWORD: test_only
+          POSTGRES_DB: folio_test
+        ports: [5432:5432]
+        options: >-
+          --health-cmd "pg_isready -U folio -d folio_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://folio:test_only@localhost:5432/folio_test
+      DATABASE_URL_TEST: postgresql://folio:test_only@localhost:5432/folio_test
+      APP_ORIGIN: http://127.0.0.1:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run build
+      - run: npm run test:unit
+      - run: npm run db:migrate:test
+      - run: npm run db:migrate:test
+      - run: npm run test:integration
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - run: docker compose --env-file .env.example config --quiet
+      - run: docker compose --env-file .env.example up --build -d --wait
+        env:
+          APP_ORIGIN: http://localhost:8080
+      - run: npm run smoke
+        env:
+          BASE_URL: http://localhost:8080
+      - if: always()
+        run: docker compose --env-file .env.example ps -a
+      - if: always()
+        run: docker compose --env-file .env.example down

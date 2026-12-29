@@ -1,0 +1,12 @@
+# Local development only: supply existing ADC credentials to the API, never build them into an image.
+services:
+  api:
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/google-adc.json
+    volumes:
+      - type: bind
+        source: ${ADC_FILE:?Set ADC_FILE to the existing host ADC JSON path}
+        target: /run/secrets/google-adc.json
+        read_only: true
+        bind:
+          create_host_path: false

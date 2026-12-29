@@ -1,0 +1,10 @@
+node_modules/
+**/dist/
+coverage/
+playwright-report/
+test-results/
+.local-test-db/
+.env*
+package-lock.json
+ARCHITECTURE.md
+folio-phase-0.zip

@@ -1,4 +1,4 @@
-# Folio - personal knowledge workspace
+# Folio — personal knowledge workspace
 
 A full-stack AI-powered knowledge management platform built for the Fitpage take-home assignment. Organize private notes with categories and tags, manage tasks on a Kanban board or list, inspect your overview, and ask a grounded AI assistant about your saved knowledge.
 
@@ -58,7 +58,7 @@ Tests cover shared contracts, API health/docs, grounding and timezone, authentic
 flowchart LR
  Browser --> Web["Vite dev / Nginx"]
  Web --> API["Express app"]
- API --> Modules["Routes  controllers  services  repositories"]
+ API --> Modules["Routes → controllers → services → repositories"]
  Modules --> DB[(PostgreSQL)]
  Modules --> Model["Gemini adapter"]
  Migration --> DB
@@ -135,4 +135,3 @@ The optional Compose override mounts the existing credential file read-only into
 Run `npm run test:ai` from the project root. It builds the API and directly exercises the configured Gemini provider with synthetic notes and task instructions, without a database, HTTP server, or Docker. Checks grounded Q&A, unsupported-query abstention, summary and validated task draft. The logger emits only allowlisted failure categories and numeric status; it never logs prompts, tokens or credentials.
 
 If test:ai fails, run `npm run diagnose:ai`. This checks ADC access-token issuance without printing the token, then plain model generation and simple JSON-schema generation separately. It uses synthetic requests only and prints a redacted, bounded error message for troubleshooting.
-
