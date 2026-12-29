@@ -233,6 +233,8 @@ Passwords are hashed using Argon2id; random seven-day session tokens are stored 
 
 Folio uses retrieval-augmented generation (RAG) with PostgreSQL lexical retrieval, not an embedding store. Only authenticated, owner-scoped notes can reach the model.
 
+**Optional feature not implemented: embedding-based semantic search.** Folio uses PostgreSQL full-text search and ranked lexical retrieval; it does not generate embeddings, store vectors or perform vector similarity queries. This keeps the assignment implementation lean and avoids introducing a separate embedding/indexing pipeline. The trade-off is that conceptually related notes without shared keywords may be missed.
+
 ```mermaid
 sequenceDiagram
     participant UI as Assistant UI
@@ -349,7 +351,7 @@ npm run test:release            # isolated deployment and rollback rehearsal
 | Manual end-to-end acceptance              | Passed (owner-observed)                                            |
 | Release rehearsal                         | Persistence, versioned update and rollback passed (owner-observed) |
 
-See the [progress tracker](progress-tracker.md) and [AI evaluation](docs/ai-evaluation.md) for scope and limitations. Remote CI status is available in [GitHub Actions](https://github.com/Marzooq13579/Folio/actions).
+See the [progress tracker](progress-tracker.md) and [AI evaluation](docs/ai-evaluation.md) for scope and limitations. The [verified GitHub Actions CI run](https://github.com/Marzooq13579/Folio/actions/runs/52568499158) passed the full workflow, including browser tests and Docker smoke checks. Subsequent run status is available in [GitHub Actions](https://github.com/Marzooq13579/Folio/actions).
 
 ## Deployment and CI/CD
 
@@ -384,7 +386,7 @@ The production workflow was rehearsed locally instead of deploying to a paid clo
 | Bounded grounded AI and deterministic task reads            | Lower cost and inspectable evidence; limited context and no guarantee of entailment. Writes require explicit confirmation.            |
 | Compose and tagged image deployment                         | Repeatable local and production workflow without cloud credentials; no hosted demo or automated cloud rollout claimed.                |
 
-Further detail: [architectural decisions](decisions.md), [original architecture plan](ARCHITECTURE.md). Potential future improvements are embedding-backed retrieval, keyset pagination, stronger semantic entailment evaluation and centralized metrics/tracing if scale warrants them.
+Further detail: [architectural decisions](decisions.md) and [historical architecture proposal](ARCHITECTURE.md). The original plan is retained for context; this README and the current source describe the shipped implementation. Potential future improvements are embedding-backed retrieval, keyset pagination, stronger semantic entailment evaluation and centralized metrics/tracing if scale warrants them.
 
 ## Submission and demo
 

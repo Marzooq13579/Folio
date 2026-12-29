@@ -2,7 +2,7 @@
 
 Updated 29 December 2026.
 
-**Implementation:** P0-P5 complete. Owner verified the full manual UI checklist, live Docker acceptance with Gemini, and local release rehearsal. Remote CI and deployment remain separate from local verification.
+**Implementation:** P0-P5 complete. Owner verified the full manual UI checklist, live Docker acceptance with Gemini, and local release rehearsal. The complete GitHub Actions CI run has passed; cloud deployment and remote registry publication remain separate.
 
 ## Final submission status
 
@@ -14,8 +14,8 @@ Updated 29 December 2026.
 | Post-format automated checks (agent execution) | Prettier, ESLint, strict TypeScript, production build, 21/21 unit tests, fresh PostgreSQL migration with no-op replay, 7/7 PostgreSQL integration tests, 1/1 Playwright journey using installed Chrome, and both Compose configuration validations passed. |
 | Submission review                              | PDF requirements mapped in `docs/submission.md`; architecture and ER diagrams, OpenAPI, deployment/rollback and AI disclosure present.                                                                                                                     |
 | Credentials and cleanup                        | Actual local secret values and common key signatures searched in repository source; no matches. Removed unused synthetic fixture, superseded P0 review and redundant original archive; preserved `.env`, original architecture and database data.          |
-| Optional embedding retrieval                   | Deferred; lexical search and bounded collection summary implemented.                                                                                                                                                                                       |
-| GitHub and cloud                               | Repository publication and remote CI are not equivalent to deployment; no cloud-hosted URL claimed.                                                                                                                                                        |
+| Optional embedding retrieval                   | Not implemented; lexical full-text search and bounded collection summary implemented.                                                                                                                                                                      |
+| GitHub and cloud                               | Repository published on GitHub; full [CI run #4](https://github.com/Marzooq13579/Folio/actions/runs/52568499158) passed. Demo recording provided separately; no cloud-hosted URL or remote image publication claimed.                                      |
 
 The following sections preserve the chronological implementation and testing history; earlier pending results are superseded by the final status and later entries.
 

@@ -1,5 +1,7 @@
 # Fitpage | Architecture and agent build plan
 
+> **Historical planning document:** This is the original architecture and phased implementation proposal, retained for design context. The project has since been implemented. For the actual shipped architecture, features, setup instructions and known limitations, see [README.md](README.md). For final decisions and verification results, see [decisions.md](decisions.md) and [progress-tracker.md](progress-tracker.md). Where this plan differs from the implementation, the current source code and README take precedence.
+
 **Working product name — Folio** · Personal knowledge and task workspace · Design proposal, no implementation claimed
 
 Start with **P0 in §8**. Give one agent the prompt in §9 and one task ID. Review the evidence before moving to the next dependency. Use §10 for the final walkthrough. The decisions below are defaults for this project. The assignment controls scope.

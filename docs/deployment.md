@@ -36,11 +36,11 @@ Remote deployment: use the GHCR image tags/digests instead of local image names 
 
 ## Verification caveat
 
-Compose configuration validation and actual runtime checks are separately recorded in progress-tracker.md. No cloud deployment or image publication is claimed.
+The owner verified Compose startup, persistence, versioned update and rollback. The full [GitHub Actions CI run #4](https://github.com/Marzooq13579/Folio/actions/runs/52568499158) passed, including Docker build/startup and smoke checks. No cloud deployment or remote image publication is claimed.
 
 ### Vertex AI ADC setup
 
-NuPlay supports Vertex AI with ADC when the explicit Gemini API key is empty. Folio now follows the same priority rule. Local Docker uses compose.adc.yaml as an opt-in read-only bind mount of the host credential JSON into the API, with GOOGLE_APPLICATION_CREDENTIALS pointing to the mounted path. The base Compose files contain no mount and remain compatible with CI and API-key use. Production should use a managed runtime identity where possible; never commit ADC credentials.
+Folio selects Vertex AI with ADC when the explicit Gemini Developer API key is empty and an authorized project is configured. Local Docker uses compose.adc.yaml as an opt-in read-only bind mount of the host credential JSON into the API, with GOOGLE_APPLICATION_CREDENTIALS pointing to the mounted path. The base Compose files contain no mount and remain compatible with CI and API-key use. Production should use a managed runtime identity where possible; never commit ADC credentials.
 
 ### Automated isolated release rehearsal
 
